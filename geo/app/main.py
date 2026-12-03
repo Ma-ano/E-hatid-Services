@@ -1,6 +1,9 @@
 """FastAPI application for geo operations (distance, future: matching)."""
 import httpx
-from fastapi import FastAPI
+import os
+import secrets
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from .haversine import distance_meters
 from .schemas import DistanceRequest, DistanceResult
@@ -12,7 +15,18 @@ app = FastAPI(
 )
 
 OSRM_BASE = "https://router.project-osrm.org"
-OSRM_TIMEOUT = 10.0
+OSRM_TIMEOUT = httpx.Timeout(1.5, connect=0.5)
+GEO_API_KEY = os.environ.get('GEO_API_KEY', '')
+if os.environ.get('NODE_ENV') == 'production' and len(GEO_API_KEY) < 32:
+    raise RuntimeError('GEO_API_KEY must be at least 32 characters in production')
+
+
+@app.middleware('http')
+async def require_service_key(request: Request, call_next):
+    if request.url.path.startswith('/api/') and GEO_API_KEY:
+        if not secrets.compare_digest(request.headers.get('x-geo-api-key', ''), GEO_API_KEY):
+            return JSONResponse(status_code=401, content={'error': 'Service authentication required'})
+    return await call_next(request)
 
 
 def _osrm_route_km(origin_lat: float, origin_lon: float, dest_lat: float, dest_lon: float) -> float | None:
